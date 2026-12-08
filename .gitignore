@@ -1,0 +1,6 @@
+logs/
+wifi.json
+tablet_app/out/
+tablet_app/debug.keystore
+index.html
+.DS_Store
