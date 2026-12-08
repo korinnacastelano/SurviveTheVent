@@ -1,0 +1,683 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#04081a">
+<title>Survive the Vent</title>
+<!--
+  Survive the Vent, tablet version. Served by the Pico W itself (link.py) at http://192.168.4.1 on its own
+  WiFi network SurviveTheVent, so the tablet needs no internet and no MATLAB.
+
+  DO NOT EDIT index.html: it is built from this template (tablet/tablet_template.html) by
+  survive_the_vent("build") in MATLAB, which fills in the questions, stages and pictures from the MATLAB
+  game, so both versions always show the same game. Edit the questions in survive_the_vent.m, edit the page
+  here, then build and upload again (dev mode, upload to pico).
+
+  The screens copy the MATLAB game's layout: everything is placed on a 1600 x 1000 canvas that is scaled
+  to fit the screen, and text is sized by the same rule (fitText below is fit_text in the MATLAB file).
+-->
+<style>
+@font-face { font-family: Monocraft; font-weight: 400; src: url({{asset:Monocraft.woff}}) format("woff"); }
+@font-face { font-family: Monocraft; font-weight: 700; src: url({{asset:Monocraft-Bold.woff}}) format("woff"); }
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #04081a; }
+body { background: #04081a url({{asset:background.jpg}}) center / cover no-repeat; image-rendering: pixelated;
+       font-family: Monocraft, monospace; color: #fff; user-select: none; -webkit-user-select: none;
+       touch-action: manipulation; overscroll-behavior: none; }
+#stage { position: absolute; left: 0; top: 0; width: 1600px; height: 1000px; transform-origin: 0 0; }
+.txt { position: absolute; display: flex; justify-content: center; text-align: center; line-height: 1.47;
+       white-space: pre; pointer-events: none; }
+.btn { position: absolute; border-style: solid; border-width: 32px;
+       border-image: url({{asset:button.png}}) 8 fill / 32px stretch; image-rendering: pixelated; cursor: pointer; }
+.btn.off { filter: brightness(0.5); }
+.hudstrip { position: absolute; width: 526.5px; height: 58.5px; image-rendering: pixelated; }
+.hudstrip div { position: absolute; left: 0; top: 0; width: 100%; height: 100%; background-size: 526.5px 58.5px;
+                image-rendering: pixelated; }
+#corner { position: absolute; left: 0; top: 0; width: 240px; height: 220px; z-index: 5; color: #fff;
+          font: 40px monospace; padding: 6px 14px; }
+#link { position: absolute; right: 12px; top: 8px; font: 20px monospace; color: #ff5; text-shadow: 2px 2px #000;
+        display: none; }
+#awake { position: absolute; width: 1px; height: 1px; opacity: 0.01; pointer-events: none; }
+
+/* dev mode: black, white, one green, monospace */
+#dev { position: absolute; inset: 0; background: #000; color: #fff; font: 15px/1.3 Menlo, Consolas, monospace;
+       display: none; overflow: auto; padding: 10px; image-rendering: auto; user-select: text; }
+#dev h2 { font-size: 13px; font-weight: normal; color: #bfbfbf; margin: 0 0 6px; text-transform: lowercase; }
+#dev .bar { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; flex-wrap: wrap; }
+#dev .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 8px; }
+#dev section { border: 1px solid #595959; padding: 8px; }
+#dev button { font: inherit; background: #000; color: #fff; border: 1px solid #8c8c8c; padding: 9px 10px;
+              min-width: 48px; border-radius: 0; }
+#dev button:active { background: #30e741; color: #000; }
+#dev button:disabled { color: #595959; border-color: #404040; }
+#dev button.stop { font-weight: bold; border-color: #fff; }
+#dev input[type=number] { font: inherit; background: #000; color: #fff; border: 1px solid #8c8c8c; padding: 7px;
+                          width: 92px; border-radius: 0; }
+#dev label { color: #bfbfbf; }
+#dev .row { display: flex; gap: 6px; align-items: center; margin: 5px 0; flex-wrap: wrap; }
+#dev .pos { font-size: 22px; font-weight: bold; min-width: 210px; }
+#dev .lamp { display: inline-block; width: 14px; height: 14px; border-radius: 50%; background: #595959;
+             vertical-align: middle; margin-right: 4px; }
+#dev .lamp.on { background: #30e741; }
+#dev table { border-collapse: collapse; width: 100%; }
+#dev td { padding: 3px 4px; }
+#devlog { width: 100%; height: 210px; background: #000; color: #bfbfbf; border: 1px solid #595959;
+          font: 13px/1.25 Menlo, Consolas, monospace; white-space: pre; overflow: auto; padding: 6px; }
+#devstatus { color: #30e741; font-weight: bold; flex: 1; }
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<div id="link"></div>
+<video id="awake" muted loop playsinline src="{{asset:awake.mp4}}"></video>
+<div id="dev"></div>
+<script>
+"use strict";
+// anything that goes wrong in the page is shown at the top of the screen, so it can be read off the tablet
+addEventListener("error", e => { const l = document.getElementById("link"); l.textContent = "Page error: " + e.message + " (line " + e.lineno + ")"; l.style.display = "block"; });
+addEventListener("unhandledrejection", e => { const l = document.getElementById("link"); l.textContent = "Page error: " + (e.reason && e.reason.message || e.reason); l.style.display = "block"; });
+// ---------- game data (from survive_the_vent.m, filled in by the build) ----------
+const GAME = {{game_data}};
+const ART = {
+  armor:  ["{{asset:armor_full.png}}",  "{{asset:armor_empty.png}}"],
+  health: ["{{asset:health_full.png}}", "{{asset:health_empty.png}}"],
+  air:    ["{{asset:air_full.png}}",    "{{asset:air_empty.png}}"],
+  food:   ["{{asset:food_full.png}}",   "{{asset:food_empty.png}}"],
+};
+
+// The team's sounds (K. Castelano's recordings, shrunk to mp3 in tablet/sounds/ for the Pico's small
+// storage), used the way her MATLAB game uses them: the first four play on the Pico's cues, OCEAN loops the
+// whole time, and TICK plays as each status-bar icon fills, one step higher in pitch per icon.
+// A cue with no file gets a sound made here in the browser instead.
+const SOUND_FILES = { LUB: "{{sound:lub}}", DUB: "{{sound:dub}}", HIT: "{{sound:clang}}", VENT: "{{sound:vent}}",
+                      TICK: "{{sound:tick}}", OCEAN: "{{sound:ocean}}", MUSIC: "{{sound:music}}",
+                      TAP: "{{sound:tap}}" };
+// MUSIC is the team's own calm background piece (tablet/make_music.py), looping under the ocean sound.
+const CUES = ["LUB", "DUB", "HIT", "VENT"];
+const VOLUME = { LUB: 0.9, DUB: 0.9, HIT: 0.9, VENT: 0.9, TICK: 0.6, OCEAN: 0.35, MUSIC: 0.3, TAP: 0.8 };   // her EFFECT, TICK and AMBIENT volumes
+const TICK_STEPS = [0, 2, 4, 7, 9, 12, 14, 16, 19, 21];    // pitch of icon 1..10, in semitones above the file
+
+// ---------- look (same numbers as the MATLAB game) ----------
+const CLR = { yellow: "#ffff55", yellowShadow: "#3f3f15", green: "#55ff55", greenShadow: "#153f15",
+              white: "#ffffff", textShadow: "#2b2b2b", btnShadow: "#3f3f3f", btnOffText: "#969696",
+              hudShadow: "#3e404a" };
+const HUD_SLOTS = 10, HUD_ROW_H = 58.5, HUD_ROW_TOP = [790, 862.5], HUD_ART_W = 81;
+const HUD_LAYOUT = [
+  { name: "armor",  label: "ARMOR",  row: 0, stripX: 286, labelX: 20,   labelW: 240, align: "right", fromRight: false },
+  { name: "health", label: "HEALTH", row: 1, stripX: 286, labelX: 20,   labelW: 240, align: "right", fromRight: false },
+  { name: "air",    label: "AIR",    row: 0, stripX: 860, labelX: 1410, labelW: 180, align: "left",  fromRight: true  },
+  { name: "food",   label: "FOOD",   row: 1, stripX: 860, labelX: 1410, labelW: 180, align: "left",  fromRight: true  },
+];
+const params = new URLSearchParams(location.search);
+const AUTO = params.get("auto");            // testing: ?auto=1 plays one game by itself
+const stage = document.getElementById("stage");
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+function fitStage() {
+  const s = Math.min(innerWidth / 1600, innerHeight / 1000);
+  stage.style.transform = `translate(${(innerWidth - 1600 * s) / 2}px, ${(innerHeight - 1000 * s) / 2}px) scale(${s})`;
+}
+addEventListener("resize", fitStage);
+fitStage();
+
+// ---------- text (fit_text and wrap_words from the MATLAB game) ----------
+function wrapWords(txt, perLine) {
+  const words = txt.trim().split(/\s+/);
+  const lines = []; let cur = "", longest = 0;
+  for (const word of words) {
+    longest = Math.max(longest, word.length);
+    if (cur === "") cur = word;
+    else if (cur.length + 1 + word.length <= perLine) cur += " " + word;
+    else { lines.push(cur); cur = word; }
+  }
+  if (cur !== "" || lines.length === 0) lines.push(cur);
+  return [lines, longest];
+}
+function fitText(txt, boxW, boxH, maxSz, minSz, singleLine) {
+  const CHAR_W = 0.667, LINE_H = 1.47;
+  let lines = [txt], sz = maxSz;
+  for (sz = maxSz; sz >= minSz; sz -= 2) {
+    const perLine = Math.floor(0.95 * boxW / (CHAR_W * sz));
+    let ok;
+    if (singleLine) { lines = [txt]; ok = txt.length <= perLine && LINE_H * sz <= boxH; }
+    else { let longest; [lines, longest] = wrapWords(txt, perLine); ok = longest <= perLine && lines.length * LINE_H * sz <= boxH; }
+    if (ok) return [lines, sz];
+  }
+  return [lines, Math.max(sz, minSz)];
+}
+function addText(parent, r, lines, sz, bold, color, shadow, offset, vAlign, hAlign) {
+  const d = document.createElement("div");
+  d.className = "txt";
+  Object.assign(d.style, { left: r[0] + "px", top: r[1] + "px", width: r[2] + "px", height: r[3] + "px",
+    fontSize: sz + "px", fontWeight: bold ? 700 : 400, color,
+    alignItems: vAlign === "top" ? "flex-start" : "center",
+    justifyContent: hAlign === "left" ? "flex-start" : hAlign === "right" ? "flex-end" : "center",
+    textAlign: hAlign || "center", textShadow: shadow ? `${offset}px ${offset}px 0 ${shadow}` : "none" });
+  d.textContent = lines.join("\n");
+  parent.appendChild(d);
+  return d;
+}
+
+// ---------- status bars ----------
+const hud = { armor: 0, health: 0, air: 0, food: 0 };
+const hudFull = {};
+const hudLayer = document.createElement("div");
+const screenLayer = document.createElement("div");
+stage.append(hudLayer, screenLayer);
+function drawHud() {
+  for (const L of HUD_LAYOUT) {
+    const top = HUD_ROW_TOP[L.row];
+    const box = [L.labelX, top - 6, L.labelW, HUD_ROW_H + 12];
+    const [lines, sz] = fitText(L.label, box[2], box[3], 46, 20, true);
+    addText(hudLayer, box, lines, sz, true, CLR.white, CLR.hudShadow, 4, "center", L.align);
+    const strip = document.createElement("div");
+    strip.className = "hudstrip";
+    strip.style.left = L.stripX + "px"; strip.style.top = top + "px";
+    const empty = document.createElement("div"), full = document.createElement("div");
+    empty.style.backgroundImage = `url(${ART[L.name][1]})`;
+    full.style.backgroundImage = `url(${ART[L.name][0]})`;
+    if (L.fromRight) full.style.backgroundPosition = "right top";
+    strip.append(empty, full);
+    hudLayer.appendChild(strip);
+    hudFull[L.name] = [full, L.fromRight];
+    updateBar(L.name);
+  }
+}
+function updateBar(name) {
+  // icons share their 1 pixel outline: n full icons are n * 8 + 1 art pixels wide (of 81)
+  const [full, fromRight] = hudFull[name];
+  const n = hud[name];
+  const w = n === 0 ? 0 : (n * 8 + 1) / HUD_ART_W * 526.5;
+  full.style.width = w + "px";
+  full.style.left = fromRight ? (526.5 - w) + "px" : "0";
+}
+async function fillBar(name) {
+  if (!name) return;
+  for (let v = hud[name] + 1; v <= HUD_SLOTS; v++) { alive(); hud[name] = v; updateBar(name); playTick(v); await sleep(GAME.hudFillPause * 1000); }
+}
+function resetHud() { for (const k in hud) { hud[k] = 0; updateBar(k); } }
+
+// ---------- screens ----------
+const ui = { buttons: [], disabled: new Set(), waiting: false, shownAt: 0, msg: null, wait: null, resolve: null };
+function buttonRects(n, wide) {
+  if (wide) return [[470, 550, 660, 160]];
+  const W = 440, H = 236, GAP = 60, TOP = 512;
+  const left = (1600 - (n * W + Math.max(n - 1, 0) * GAP)) / 2;
+  return Array.from({ length: n }, (_, i) => [left + i * (W + GAP), TOP, W, H]);
+}
+function showScreen(title, titleColor, body, buttons, isFact, wide) {
+  screenLayer.textContent = "";
+  ui.buttons = []; ui.disabled = new Set(); ui.waiting = false;
+  const c = titleColor === "green" ? CLR.green : CLR.yellow, sh = titleColor === "green" ? CLR.greenShadow : CLR.yellowShadow;
+  let [lines, sz] = fitText(title, 1440, 160, 110, 40, true);
+  addText(screenLayer, [80, 50, 1440, 160], lines, sz, true, c, sh, 8, "center");
+  const r = isFact ? [140, 250, 1320, 280] : [140, 235, 1320, 215];
+  [lines, sz] = fitText(body, r[2], r[3], isFact ? 50 : 46, 18, false);
+  addText(screenLayer, r, lines, sz, false, CLR.white, CLR.textShadow, 4, isFact ? "top" : "center");
+  ui.msg = addText(screenLayer, [80, 455, 1440, 48], [""], 34, true, CLR.yellow, CLR.yellowShadow, 3, "center");
+  const rects = buttonRects(buttons.length, wide);
+  buttons.forEach((label, b) => {
+    const R = rects[b];
+    const el = document.createElement("div");
+    el.className = "btn";
+    Object.assign(el.style, { left: R[0] + "px", top: R[1] + "px", width: R[2] + "px", height: R[3] + "px" });
+    screenLayer.appendChild(el);
+    const inner = [R[0] + 38, R[1] + 32, R[2] - 76, R[3] - 64];
+    const [bl, bs] = fitText(label, inner[2], inner[3], wide ? 64 : 50, 16, false);
+    const t = addText(screenLayer, inner, bl, bs, true, CLR.white, CLR.btnShadow, 4, "center");
+    el.addEventListener("pointerdown", ev => { ev.preventDefault(); onTap(b + 1); });
+    ui.buttons.push([el, t]);
+  });
+  ui.wait = addText(screenLayer, [0, 942, 1600, 40], ["Please wait..."], 26, false, CLR.white, CLR.textShadow, 3, "center");
+  ui.wait.style.visibility = "hidden";
+  ui.shownAt = performance.now();
+}
+function showMessage(txt, color) {
+  ui.msg.textContent = txt;
+  ui.msg.style.color = color === "green" ? CLR.green : CLR.yellow;
+  ui.msg.style.textShadow = `3px 3px 0 ${color === "green" ? CLR.greenShadow : CLR.yellowShadow}`;
+}
+function disableButton(idx) {
+  ui.disabled.add(idx);
+  const [el, t] = ui.buttons[idx - 1];
+  el.classList.add("off"); t.style.color = CLR.btnOffText; t.style.textShadow = "none";
+}
+function setWaiting(tf) { ui.waiting = tf; if (ui.wait) ui.wait.style.visibility = tf ? "visible" : "hidden"; }
+function onTap(idx) {
+  if (ui.waiting || performance.now() - ui.shownAt < GAME.tapGuard * 1000) return;
+  if (ui.disabled.has(idx)) return;
+  if (ui.resolve) { const r = ui.resolve; ui.resolve = null; playTap(); r(idx); }
+}
+// Dev mode stops the game where it is: every wait in the game ends with STOPPED and the game loop unwinds.
+const STOPPED = new Error("game stopped for dev mode");
+let stopGame = false, stopWait = null;
+function alive() { if (stopGame) throw STOPPED; }
+function waitForSelection(autoIdx) {
+  alive();
+  if (AUTO) return sleep(GAME.tapGuard * 1000 + 150).then(() => autoIdx || 1);
+  return new Promise((r, no) => { ui.resolve = r; stopWait = no; });
+}
+
+// Full screen, sound and keeping the screen on. Browsers only allow these while a finger is lifting off the
+// screen (not when it first touches down), so they are asked for on every tap's release until they stick.
+let awake = false;
+function firstTouch() {}                       // (kept for onTap; the work happens in onRelease below)
+function onRelease() {
+  startAudio();
+  if (!awake) {
+    document.getElementById("awake").play().then(() => { awake = true; }).catch(() => {});
+    if (navigator.wakeLock) navigator.wakeLock.request("screen").catch(() => {});
+  }
+  const el = document.documentElement;
+  const want = el.requestFullscreen || el.webkitRequestFullscreen;
+  if (!AUTO && want && !(document.fullscreenElement || document.webkitFullscreenElement)) {
+    try { const r = want.call(el, { navigationUI: "hide" }); if (r && r.catch) r.catch(() => {}); } catch (e) {}
+  }
+}
+for (const type of ["pointerup", "touchend", "click"]) document.addEventListener(type, onRelease, { passive: true });
+
+// ---------- sound cues ----------
+// The Pico prints LUB, DUB, HIT or VENT at the moment the heart flashes, the claw lands or the vent lights
+// start, and the matching sound plays here, on the tablet's speaker.
+let audio = null, oceanOn = false, musicOn = false;
+const cuesHeard = [], buffers = {};
+function startAudio() {
+  try {
+    if (!audio) { audio = new (window.AudioContext || window.webkitAudioContext)(); loadSounds(); }
+    if (audio.state === "suspended") audio.resume().then(startOcean).catch(() => {});
+    else startOcean();
+  } catch (e) {}
+}
+async function loadSounds() {
+  for (const name in SOUND_FILES) {
+    if (!SOUND_FILES[name]) continue;
+    try {
+      const bytes = await (await fetch(SOUND_FILES[name])).arrayBuffer();
+      buffers[name] = await new Promise((ok, no) => audio.decodeAudioData(bytes, ok, no));
+    } catch (e) {}
+  }
+  startOcean();
+}
+function playBuffer(name, loop, rate) {
+  const src = audio.createBufferSource(), g = audio.createGain();
+  src.buffer = buffers[name]; src.loop = !!loop; g.gain.value = VOLUME[name] || 1;
+  if (rate) src.playbackRate.value = rate;      // faster = higher and shorter, as resampling does in MATLAB
+  src.connect(g).connect(audio.destination); src.start();
+}
+function playTick(icon) {
+  if (audio && audio.state === "running" && buffers.TICK && icon <= TICK_STEPS.length)
+    playBuffer("TICK", false, Math.pow(2, TICK_STEPS[icon - 1] / 12));
+}
+function playTap() {
+  // button press: the click from assets/sounds/tap.wav, trimmed so it sounds the instant a button is touched
+  if (audio && audio.state === "running" && buffers.TAP) playBuffer("TAP");
+}
+function startOcean() {
+  if (!audio || audio.state !== "running") return;
+  if (!oceanOn && buffers.OCEAN) { oceanOn = true; playBuffer("OCEAN", true); }
+  if (!musicOn && buffers.MUSIC) { musicOn = true; playBuffer("MUSIC", true); }
+}
+function tone(freq, endFreq, dur, gain, type) {
+  const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime;
+  o.type = type || "sine"; o.frequency.setValueAtTime(freq, t); o.frequency.exponentialRampToValueAtTime(endFreq, t + dur);
+  g.gain.setValueAtTime(gain, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  o.connect(g).connect(audio.destination); o.start(t); o.stop(t + dur);
+}
+function noise(dur, gain, lowpass, fadeIn) {
+  const n = Math.floor(audio.sampleRate * dur), buf = audio.createBuffer(1, n, audio.sampleRate), d = buf.getChannelData(0);
+  for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
+  const src = audio.createBufferSource(), f = audio.createBiquadFilter(), g = audio.createGain(), t = audio.currentTime;
+  src.buffer = buf; f.type = "lowpass"; f.frequency.value = lowpass;
+  g.gain.setValueAtTime(fadeIn ? 0.001 : gain, t);
+  if (fadeIn) g.gain.exponentialRampToValueAtTime(gain, t + fadeIn);
+  g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  src.connect(f).connect(g).connect(audio.destination); src.start(t);
+}
+function playCue(name) {
+  cuesHeard.push(name);
+  if (!audio || audio.state !== "running") return;
+  if (buffers[name]) { playBuffer(name); return; }
+  if (name === "LUB") tone(90, 40, 0.22, 0.9);
+  else if (name === "DUB") tone(120, 55, 0.16, 0.7);
+  else if (name === "HIT") { for (const f of [820, 1370, 2140, 3180]) tone(f, f * 0.98, 0.5, 0.18, "triangle"); noise(0.06, 0.5, 6000); }
+  else if (name === "VENT") { noise(2.4, 0.5, 500, 0.5); tone(55, 38, 2.4, 0.25); }
+}
+
+// ---------- talking to the Pico ----------
+// One command at a time: GET /cmd?c=NAME answers with every line the Pico prints and ends at DONE.
+const linkLbl = document.getElementById("link");
+let picoBusy = false;
+const lineListeners = new Set();
+async function pico(cmd, timeoutS) {
+  timeoutS = timeoutS || GAME.picoTimeout;
+  const t0 = performance.now();
+  const out = { done: false, lines: [], err: "" };
+  picoBusy = true;
+  for (let attempt = 0; !out.done && performance.now() - t0 < timeoutS * 1000; attempt++) {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), timeoutS * 1000 - (performance.now() - t0));
+    try {
+      const resp = await fetch("/cmd?c=" + encodeURIComponent(cmd), { signal: ctl.signal, cache: "no-store" });
+      if (resp.status === 503) { await sleep(200); continue; }      // the Pico is finishing something else
+      const reader = resp.body.getReader(), dec = new TextDecoder();
+      let buf = "";
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        let nl;
+        while ((nl = buf.indexOf("\n")) >= 0) {
+          const line = buf.slice(0, nl).trim(); buf = buf.slice(nl + 1);
+          if (!line) continue;
+          out.lines.push(line);
+          for (const f of lineListeners) f(line);
+          if (CUES.includes(line)) playCue(line);
+          if (line.startsWith("ERR:")) out.err = line.slice(4);
+          if (line.startsWith("DONE")) out.done = true;
+        }
+      }
+      linkLbl.style.display = "none";
+      if (!out.done) await sleep(500);          // the link closed before DONE: ask again
+    } catch (e) {
+      linkLbl.textContent = "No link to the exhibit. Is this tablet on the SurviveTheVent WiFi?";
+      linkLbl.style.display = "block";
+      await sleep(1500);
+    } finally { clearTimeout(timer); }
+  }
+  picoBusy = false;
+  return out;
+}
+async function sendAndWait(cmd) { alive(); setWaiting(true); await pico(cmd); setWaiting(false); alive(); }
+
+// ---------- the game (same order as main() in the MATLAB game) ----------
+const stamp = d => { const p = n => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`; };
+let gameRun = Promise.resolve();
+function startGame() { gameRun = runGame().catch(e => { if (e !== STOPPED) throw e; }); }
+async function runGame() {
+  showScreen(GAME.welcome.title, "yellow", "Getting the exhibit ready...", [], false, true);
+  setWaiting(true);
+  await pico(GAME.msgReset); alive();
+  await pico("HELLO " + stamp(new Date())); alive();   // the tablet's clock, for the play log (the Pico has none)
+  for (;;) {
+    resetHud();
+    showScreen(GAME.welcome.title, "yellow", GAME.welcome.body, [GAME.welcome.button], false, true);
+    await waitForSelection(1);
+    showScreen(GAME.age.title, "yellow", GAME.age.body, GAME.ageLabels, false, false);
+    const level = await waitForSelection(AUTO ? Math.min(3, Math.max(1, +AUTO || 1)) : 1);
+    const started = new Date();                   // a play runs from the age pick to the last Continue
+    for (let k = 0; k < GAME.stages.length; k++) await runStage(GAME.stages[k], GAME.bank[k][level - 1]);
+    const q = GAME.bank[GAME.stages.length][level - 1];
+    showScreen(GAME.finalTitle, "yellow", q.text, q.answers, false, false);
+    await waitForSelection(1);
+    await sendAndWait(GAME.msgMining);
+    await showFact(GAME.finalCorrectTitle, q.funFact);
+    const ended = new Date();
+    showScreen(GAME.end.title, "yellow", "Resetting the exhibit...", [], false, true);
+    await pico(`LOG ${level} ${Math.round((ended - started) / 1000)} ${stamp(started)} ${stamp(ended)}`); alive();
+    await sendAndWait(GAME.msgReset);
+    showScreen(GAME.end.title, "yellow", GAME.end.body, [GAME.end.button], false, true);
+    if (AUTO) { document.title = "AUTO DONE"; return; }
+    await waitForSelection(1);
+  }
+}
+async function runStage(st, q) {
+  showScreen(st.title, "yellow", q.text, q.answers, false, false);
+  for (;;) {
+    const answer = await waitForSelection(q.correctIdx);
+    if (answer === q.correctIdx) break;
+    disableButton(answer);
+    showMessage(GAME.wrongMessage, "yellow");
+  }
+  showMessage(GAME.correctMessage, "green");
+  if (st.hudWhen === "before") await fillBar(st.hudBar);
+  for (const m of st.picoOnCorrect) await sendAndWait(m);
+  if (st.hudWhen === "after") await fillBar(st.hudBar);
+  if (q.funFact) await showFact(st.correctTitle, q.funFact);
+  for (const m of st.picoAfterFact) await sendAndWait(m);
+}
+async function showFact(title, body) {
+  showScreen(title, "green", body, ["CONTINUE"], true, true);
+  await waitForSelection(1);
+}
+
+// ---------- dev mode: tap the top left corner 5 times on the welcome screen (or open /?dev=1) ----------
+let cornerTaps = [];
+const corner = document.createElement("div");
+corner.id = "corner";
+stage.appendChild(corner);
+let lastCornerEvent = 0;
+function cornerTap(ev) {
+  const now = performance.now();
+  if (now - lastCornerEvent < 50) return;       // one touch can arrive as several kinds of event
+  lastCornerEvent = now;
+  cornerTaps = cornerTaps.filter(t => now - t < 4000); cornerTaps.push(now);
+  corner.textContent = cornerTaps.length >= 2 ? ".".repeat(cornerTaps.length) : "";   // shows it is counting
+  clearTimeout(cornerTap.timer); cornerTap.timer = setTimeout(() => { corner.textContent = ""; }, 4000);
+  if (cornerTaps.length >= 5) {                 // from any screen
+    cornerTaps = []; corner.textContent = "";
+    devMode();
+  }
+}
+for (const type of ["pointerdown", "touchstart", "mousedown"]) corner.addEventListener(type, cornerTap, { passive: true });
+
+const dev = document.getElementById("dev");
+const D = { pos: [0, 0], cfg: {}, stops: {}, busy: false, polling: false, stats: false, exit: null, timer: null, limits: [[-10, 510], [-10, 292]] };
+const BELTS = ["SNAIL", "MINE"], BELT_LABEL = ["snail", "drill"];
+const SNAIL_STOPS = ["cave", "heart", "crab", "approach", "vent"];
+const JOGS = [-50, -10, -1, 1, 10, 50];
+const SETTINGS = [["SPEED", "speed mm/s"], ["RETURN_SPEED", "reset mm/s"], ["CREEP", "start mm/s"], ["ACCEL", "accel mm/s^2"],
+  ["SNAIL_AMPS", "snail amps"], ["MINE_AMPS", "drill amps"], ["SNAIL_SPM", "snail steps/mm"], ["MINE_SPM", "drill steps/mm"],
+  ["CLAW_REST", "claw up deg"], ["CLAW_STRIKE", "claw strike deg"], ["DRILL_PCT", "drill motor %"], ["VENT_PCT", "vent strip %"]];
+const FLAGS = [["SNAIL_INVERT", "snail reversed"], ["MINE_INVERT", "drill reversed"], ["RESET_TOGETHER", "reset both at once"]];
+const GAME_CMDS = ["CAVE_ENTER", "CAVE_LEDS_CHANGE", "MOVE_HEART_STOP", "HEART_LEDS_BEAT", "MOVE_CRAB_STOP",
+  "CLAW_STRIKE_3", "MOVE_HOME_STOP", "VENT_LEDS_ON", "MINING_START", "RESET_ALL"];
+const $ = id => document.getElementById(id);
+
+function devLog(s) {
+  const el = $("devlog"); if (!el) return;
+  el.textContent = (s + "\n" + el.textContent).slice(0, 12000);
+}
+function devLine(line) {
+  if (line.startsWith("POS ")) {
+    const v = line.slice(4).trim().split(/\s+/).map(Number);
+    if (v.length >= 2) { D.pos = v; BELTS.forEach((b, k) => { $("pos" + k).textContent = `${BELT_LABEL[k]}  ${v[k].toFixed(2)} mm`; }); }
+    return;
+  }
+  devLog("< " + line);
+  if (line.startsWith("CFG ")) {
+    for (const kv of line.slice(4).trim().split(/\s+/)) {
+      const [k, v] = kv.split("="); D.cfg[k] = Number(v);
+      const el = $("cfg_" + k);
+      if (el && document.activeElement !== el) { if (el.type === "checkbox") el.checked = Number(v) !== 0; else el.value = v; }
+    }
+  } else if (line.startsWith("STOPS ")) {
+    for (const kv of line.trim().split(/\s+/).slice(2)) {
+      const [k, v] = kv.split("="); D.stops[k] = Number(v);
+      const el = $("stop_" + k); if (el && document.activeElement !== el) el.value = v;
+    }
+  } else if (line.startsWith("BTN ")) {
+    // the lamp shows the button itself: on while it is held, and for at least 0.4 s so a quick tap is seen
+    const p = line.split(/\s+/), el = $("lamp_" + p[1]);
+    if (el && p[2] === "1") { el.classList.add("on"); el.dataset.on = performance.now(); }
+    else if (el) setTimeout(() => el.classList.remove("on"), Math.max(0, 400 - (performance.now() - Number(el.dataset.on || 0))));
+  }
+}
+async function devSend(cmd, quiet) {
+  // quiet = the once a second position check: it never greys the buttons out, and waits its turn
+  if (quiet) {
+    if (D.busy || D.polling) return null;
+    D.polling = true;
+    const r = await pico(cmd, 10);
+    D.polling = false;
+    return r;
+  }
+  if (D.busy) return null;
+  D.busy = true; devButtons();
+  while (D.polling) await sleep(40);            // let a position check that is under way finish
+  devLog("> " + cmd); $("devstatus").textContent = cmd + " ...";
+  const t0 = performance.now();
+  const r = await pico(cmd, 70);
+  D.busy = false; devButtons();
+  $("devstatus").textContent = r.done ? (r.err ? "ERR: " + r.err : `${cmd} done in ${((performance.now() - t0) / 1000).toFixed(2)} s`) : cmd + ": no answer from the Pico";
+  return r;
+}
+function devButtons() { dev.querySelectorAll("button:not(.stop):not(.tab)").forEach(b => { b.disabled = D.busy; }); }
+// ---------- dev mode: analytics tab ----------
+async function fetchText(path) {
+  for (let i = 0; i < 8; i++) {                  // the Pico answers one thing at a time: ask again if it was busy
+    try { const r = await fetch(path, { cache: "no-store" }); if (r.ok) return await r.text(); } catch (e) {}
+    await sleep(350);
+  }
+  return null;
+}
+function showTab(stats) {
+  D.stats = stats;
+  $("statspane").style.display = stats ? "block" : "none";
+  $("benchpane").style.display = stats ? "none" : "grid";
+  $("tab_stats").style.borderColor = stats ? "#30e741" : "#8c8c8c";
+  $("tab_bench").style.borderColor = stats ? "#8c8c8c" : "#30e741";
+  if (stats) loadStats();
+}
+async function loadStats() {
+  $("statslog").textContent = "reading...";
+  const log = await fetchText("/log"), csv = await fetchText("/plays.csv"), err = await fetchText("/errors");
+  $("statslog").textContent = log === null ? "could not read the play log" : log;
+  $("statserr").textContent = err === null ? "" : err;
+  const AGES = GAME.ageLabels, rows = (csv || "").trim().split("\n").slice(1).map(l => l.split(",")).filter(r => r.length >= 5);
+  const secs = rows.map(r => Number(r[4]) || 0), fmt = s => `${Math.floor(s / 60)} min ${String(Math.round(s % 60)).padStart(2, "0")} s`;
+  const total = secs.reduce((a, b) => a + b, 0);
+  let html = `<div class="row"><b>${rows.length}</b> plays in ${new Set(rows.map(r => r[0])).size} runs, average <b>${rows.length ? fmt(total / rows.length) : "-"}</b>, total ${fmt(total)}</div>`;
+  html += `<div class="row">` + AGES.map((a, i) => `ages ${a}: <b>${rows.filter(r => Number(r[1]) === i + 1).length}</b>`).join(" &nbsp; ") + `</div>`;
+  html += `<table><tr><td><label>run</label></td><td><label>age</label></td><td><label>started</label></td><td><label>time</label></td></tr>` +
+    rows.slice(-40).reverse().map(r => `<tr><td>${r[0]}</td><td>${AGES[Number(r[1]) - 1] || "?"}</td><td>${r[2]}</td><td>${fmt(Number(r[4]) || 0)}</td></tr>`).join("") + `</table>`;
+  $("statsall").innerHTML = csv === null ? "could not read plays.csv" : html;
+}
+function inLimits(k, mm) {
+  if (!$("softlimits").checked) return true;
+  const ok = mm >= D.limits[k][0] && mm <= D.limits[k][1];
+  if (!ok) { devLog(`Refused: ${BELT_LABEL[k]} to ${mm.toFixed(1)} mm is outside the soft limits ${D.limits[k][0]} to ${D.limits[k][1]} mm`); $("devstatus").textContent = "Refused: outside the soft limits"; }
+  return ok;
+}
+function buildDev() {
+  const jogRow = k => `<div class="row"><span class="pos" id="pos${k}">${BELT_LABEL[k]}  0.00 mm</span>
+      <button data-cmd="ZERO ${BELTS[k]}" data-confirm="Make where the ${BELT_LABEL[k]} carriage is now its zero?">zero here</button></div>
+    <div class="row">${JOGS.map(j => `<button data-jog="${k},${j}">${j > 0 ? "+" : ""}${j}</button>`).join("")}
+      <button data-goto="${k},0">go 0</button></div>`;
+  const stopRow = (k, name) => `<tr><td>${BELT_LABEL[k]}</td><td>${name}</td>
+      <td><input type="number" step="0.1" id="stop_${name}" data-stop="${name}"></td>
+      <td><button data-gostop="${k},${name}">go</button> <button data-sethere="${k},${name}">= here</button></td></tr>`;
+  // spawn and parked are always 0 mm (moved with "zero here", not edited), so their rows only have go
+  const zeroRow = (k, name) => `<tr><td>${BELT_LABEL[k]}</td><td>${name}</td>
+      <td><input type="number" value="0" disabled style="color:#8c8c8c"></td>
+      <td><button data-goto="${k},0">go</button></td></tr>`;
+  dev.innerHTML = `
+  <div class="bar"><b>survive the vent: dev mode</b>
+    <button class="tab" id="tab_bench">bench</button><button class="tab" id="tab_stats">analytics</button>
+    <span id="devstatus"></span>
+    <button class="stop" id="devstop">stop</button><button id="devexit">back to the game</button>
+    <button class="tab" id="devclose" style="display:none">close the exhibit app</button></div>
+  <div id="statspane" style="display:none">
+    <div class="row"><button class="tab" id="statsrefresh">refresh</button>
+      <span style="color:#bfbfbf">finished plays, saved on the Pico. spreadsheet of every run: http://192.168.4.1/plays.csv</span></div>
+    <div class="grid">
+      <section><h2>this run</h2><pre id="statslog" style="margin:0;white-space:pre-wrap;font:14px/1.35 Menlo,Consolas,monospace"></pre></section>
+      <section><h2>every run</h2><div id="statsall"></div>
+        <h2 style="margin-top:12px">program errors on the pico</h2><pre id="statserr" style="margin:0;white-space:pre-wrap;color:#bfbfbf;font:13px/1.3 Menlo,Consolas,monospace"></pre></section>
+    </div>
+  </div>
+  <div class="grid" id="benchpane">
+    <section><h2>jog (mm)</h2>${jogRow(0)}${jogRow(1)}
+      <div class="row"><label><input type="checkbox" id="softlimits" checked> soft limits (snail -10 to 510, drill -10 to 292)</label></div>
+      <div class="row"><label>drill motor for</label><input type="number" id="drillsec" value="3" min="0.5" max="30" step="0.5"><label>s</label>
+        <button id="drillspin">spin</button></div>
+      <div class="row"><label>vent strip test:</label><button data-cmd="VENTTEST 5">all on, dim</button>
+        <button data-cmd="VENTTEST 30">all on, 30 %</button><button data-cmd="VENTTEST 0">off</button></div>
+      <div class="row"><label>arcade buttons:</label>${["CAVE", "HEART", "CRAB"].map(b => `<span><span class="lamp" id="lamp_${b}"></span>${b.toLowerCase()}</span>`).join(" ")}</div>
+    </section>
+    <section><h2>stops (edit mm, or jog there and press = here)</h2><table>
+      ${zeroRow(0, "spawn")}${SNAIL_STOPS.map(n => stopRow(0, n)).join("")}${zeroRow(1, "parked")}${stopRow(1, "out")}</table>
+      <div class="row"><button data-cmd="GET">get from pico</button><button data-cmd="SAVE">save to pico</button>
+        <button id="devplaylog">play log</button>
+        <button data-cmd="FORGET" data-confirm="Delete the calibration saved on the Pico? The defaults come back at the next power up.">delete pico save</button></div>
+    </section>
+    <section><h2>settings (sent to the pico when you change one)</h2>
+      ${SETTINGS.map(([k, label]) => `<div class="row"><label style="min-width:150px">${label}</label><input type="number" step="any" id="cfg_${k}" data-cfg="${k}"></div>`).join("")}
+      ${FLAGS.map(([k, label]) => `<div class="row"><label><input type="checkbox" id="cfg_${k}" data-flag="${k}"> ${label}</label></div>`).join("")}
+    </section>
+    <section><h2>game commands (each one is timed)</h2>
+      <div class="row">${GAME_CMDS.map(c => `<button data-cmd="${c}">${c.toLowerCase()}</button>`).join("")}</div>
+      <h2 style="margin-top:10px">log, newest on top</h2><div id="devlog"></div>
+    </section>
+  </div>`;
+  dev.addEventListener("click", async ev => {
+    const b = ev.target.closest("button"); if (!b) return;
+    if (b.id === "devstop") { fetch("/stop", { cache: "no-store" }).catch(() => {}); devLog("> stop"); return; }
+    if (b.id === "devexit") { if (!D.busy && D.exit) { const r = D.exit; D.exit = null; r(); } return; }
+    if (b.id === "devclose") { if (confirm("Close the exhibit app on this tablet?")) window.STVApp.closeApp(); return; }
+    if (b.id === "tab_bench" || b.id === "tab_stats") { showTab(b.id === "tab_stats"); return; }
+    if (b.id === "statsrefresh") { loadStats(); return; }
+    if (b.id === "devplaylog") { showTab(true); return; }
+    if (b.id === "devplaylog_old") {                 // shown here, so it also works inside the tablet app
+      try { $("devlog").textContent = await (await fetch("/log", { cache: "no-store" })).text() + "\n(spreadsheet of every run: open http://192.168.4.1/plays.csv in a browser on this WiFi)\n\n" + $("devlog").textContent; $("devstatus").textContent = "play log is in the log box below"; }
+      catch (e) { $("devstatus").textContent = "could not read the play log"; }
+      return;
+    }
+    if (b.id === "drillspin") { devSend("DRILL " + (Number($("drillsec").value) || 3)); return; }
+    const d = b.dataset;
+    if (d.confirm && !confirm(d.confirm)) return;
+    if (d.cmd) { await devSend(d.cmd); if (d.cmd.startsWith("ZERO")) devSend("POS", true); return; }
+    if (d.jog) { const [k, mm] = d.jog.split(",").map(Number); if (inLimits(k, D.pos[k] + mm)) devSend(`JOG ${BELTS[k]} ${mm}`); return; }
+    if (d.goto) { const [k, mm] = d.goto.split(",").map(Number); if (inLimits(k, mm)) devSend(`GOTO ${BELTS[k]} ${mm}`); return; }
+    if (d.gostop) { const [k, name] = d.gostop.split(","); const mm = D.stops[name]; if (mm !== undefined && inLimits(+k, mm)) devSend(`GOTO ${BELTS[+k]} ${mm}`); return; }
+    if (d.sethere) { const [k, name] = d.sethere.split(","); devSend(`STOP ${name.toUpperCase()} ${D.pos[+k].toFixed(2)}`); return; }
+  });
+  dev.addEventListener("change", ev => {
+    const d = ev.target.dataset;
+    if (d.cfg && ev.target.value !== "") devSend(`SET ${d.cfg} ${Number(ev.target.value)}`).then(r => { if (r && r.err) devSend("GET", true); });
+    if (d.flag) devSend(`SET ${d.flag} ${ev.target.checked ? 1 : 0}`);
+    if (d.stop && ev.target.value !== "") devSend(`STOP ${d.stop.toUpperCase()} ${Number(ev.target.value)}`);
+  });
+}
+let devOpen = false;
+async function devMode() {
+  // Opens at once, on top of the game, with no page load. The game is stopped where it is; if the exhibit
+  // is in the middle of a move, the dashboard says so and waits for it.
+  if (devOpen) return;
+  devOpen = true;
+  if (!dev.firstChild) buildDev();
+  dev.style.display = "block";
+  if (window.STVApp) $("devclose").style.display = "";   // only inside the tablet app
+  showTab(false);
+  D.busy = true; devButtons();
+  $("devstatus").textContent = picoBusy ? "waiting for the exhibit to finish what it is doing..." : "starting...";
+  stopGame = true;
+  if (stopWait) { const no = stopWait; stopWait = null; ui.resolve = null; no(STOPPED); }
+  await gameRun;                                  // the game loop has let go of the exhibit
+  stopGame = false;
+  D.busy = false;
+  lineListeners.add(devLine);
+  await devSend("GET");                           // settings and stops first, so the boxes fill in at once
+  $("devstatus").textContent = "resetting the exhibit (buttons come back when it is done)...";
+  await devSend(GAME.msgReset);                   // dev mode starts from the reset exhibit
+  await devSend("POS", true);
+  D.timer = setInterval(() => { if (!D.busy && !D.stats) devSend("POS", true); }, 300);    // also brings in button presses and releases
+  await new Promise(r => { D.exit = r; });
+  clearInterval(D.timer);
+  while (D.busy || D.polling) await sleep(50);
+  lineListeners.delete(devLine);
+  dev.style.display = "none";
+  devOpen = false;
+  startGame();                                    // back to the game: it resets the exhibit and shows START
+}
+
+drawHud();
+document.fonts.ready.then(() => {
+  if (params.get("dev")) { showScreen(GAME.welcome.title, "yellow", "", [], false, true); devMode(); }
+  else startGame();
+});
+</script>
+</body>
+</html>
